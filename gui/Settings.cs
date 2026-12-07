@@ -18,6 +18,7 @@ internal sealed class OutputSettings {
 }
 internal sealed class PriorityTable {
     public string name { get; set; }
+    public string source { get; set; }
     public bool enabled { get; set; }
     public Dictionary<string,List<string>> labels { get; set; }
 }
@@ -41,6 +42,7 @@ internal sealed class SettingsWindow : Form {
     readonly CheckBox selectAll = new CheckBox();
     readonly TextBox folder = new TextBox();
     readonly string path = App.FilePath("output-format.json");
+    bool updatingSelectAll;
 
     public SettingsWindow() {
         Text = "orajaTimeStamper  出力設定";
@@ -59,7 +61,18 @@ internal sealed class SettingsWindow : Form {
         panel.Controls.Add(tables);
         var tableButtons = App.Row(panel);
         selectAll.Text = "すべてにチェックする"; selectAll.AutoSize = true; selectAll.Checked = true;
-        selectAll.CheckedChanged += delegate { foreach (DataGridViewRow row in tables.Rows) row.Cells[0].Value = selectAll.Checked; };
+        selectAll.CheckedChanged += delegate {
+            if (updatingSelectAll) return;
+            updatingSelectAll = true;
+            foreach (DataGridViewRow row in tables.Rows) row.Cells[0].Value = selectAll.Checked;
+            updatingSelectAll = false;
+        };
+        tables.CurrentCellDirtyStateChanged += delegate {
+            if (tables.IsCurrentCellDirty) tables.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+        tables.CellValueChanged += delegate(object sender, DataGridViewCellEventArgs e) {
+            if (e.RowIndex >= 0 && e.ColumnIndex == 0) UpdateSelectAllState();
+        };
         tableButtons.Controls.Add(selectAll);
         App.Button(tableButtons,"難易度表を再読み込み",ReloadTables);
         rules.Width = 552; rules.Height = 205;
@@ -104,20 +117,53 @@ internal sealed class SettingsWindow : Form {
         }
         if (rules.Rows.Count == 0) rules.Rows.Add();
         if (tables.Rows.Count == 0 && Directory.Exists(folder.Text)) ReloadTables();
+        else UpdateSelectAllState();
     }
 
     void AddTable(PriorityTable table) {
-        int row = tables.Rows.Add(table.enabled,table.name);
-        tables.Rows[row].Tag = table;
+        bool wasUpdating = updatingSelectAll;
+        updatingSelectAll = true;
+        try {
+            int row = tables.Rows.Add(table.enabled,table.name);
+            tables.Rows[row].Tag = table;
+        } finally { updatingSelectAll = wasUpdating; }
     }
 
     void ReloadTables() {
         try {
             if (!Directory.Exists(folder.Text)) throw new DirectoryNotFoundException("table フォルダーを選択してください。");
+
+            var previous = tables.Rows.Cast<DataGridViewRow>()
+                .Select(row => new { Table=(PriorityTable)row.Tag, Enabled=Convert.ToBoolean(row.Cells[0].Value) })
+                .ToList();
+            var loaded = ReadTables(folder.Text);
+            var ordered = new List<PriorityTable>();
+            var used = new HashSet<PriorityTable>();
+
+            // Keep existing order and checkbox state for tables that still exist.
+            foreach (var old in previous) {
+                var match = loaded.FirstOrDefault(table => !used.Contains(table) &&
+                    ((!String.IsNullOrEmpty(old.Table.source) && String.Equals(table.source,old.Table.source,StringComparison.OrdinalIgnoreCase)) ||
+                     (String.IsNullOrEmpty(old.Table.source) && String.Equals(table.name,old.Table.name,StringComparison.OrdinalIgnoreCase))));
+                if (match == null) continue;
+                match.enabled = old.Enabled;
+                ordered.Add(match);
+                used.Add(match);
+            }
+            // Newly discovered tables start enabled and follow the retained entries.
+            foreach (var table in loaded) if (used.Add(table)) ordered.Add(table);
+
             tables.Rows.Clear();
-            foreach (var table in ReadTables(folder.Text)) AddTable(table);
-            selectAll.Checked = tables.Rows.Cast<DataGridViewRow>().All(r => Convert.ToBoolean(r.Cells[0].Value));
+            foreach (var table in ordered) AddTable(table);
+            UpdateSelectAllState();
         } catch(Exception ex) { MessageBox.Show(this,ex.Message,"難易度表の読み込み"); }
+    }
+
+    void UpdateSelectAllState() {
+        if (updatingSelectAll) return;
+        updatingSelectAll = true;
+        selectAll.Checked = tables.Rows.Cast<DataGridViewRow>().All(r => Convert.ToBoolean(r.Cells[0].Value));
+        updatingSelectAll = false;
     }
 
     static List<PriorityTable> ReadTables(string dir) {
@@ -135,6 +181,7 @@ internal sealed class SettingsWindow : Form {
                     var entry = new PriorityTable {
                         name = String.IsNullOrWhiteSpace(table.name) ?
                             (String.IsNullOrWhiteSpace(table.tag) ? Path.GetFileNameWithoutExtension(file) : table.tag) : table.name,
+                        source = Path.GetFullPath(file),
                         enabled = true,
                         labels = new Dictionary<string,List<string>>(StringComparer.OrdinalIgnoreCase)
                     };
