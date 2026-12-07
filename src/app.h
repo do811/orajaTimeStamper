@@ -17,6 +17,7 @@ typedef struct {
     int estimate_song_start;
     int auto_generate;
     int include_artist;
+    int difficulty_single;
     double offset_seconds;
     char replace_target[5];     /* One UTF-8 code point plus the terminator. */
     char replace_text[BST_TEXT];

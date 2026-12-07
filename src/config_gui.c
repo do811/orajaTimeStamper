@@ -23,6 +23,7 @@
 #define ID_AUTOGEN 109
 #define ID_ARTIST 110
 #define ID_FORMAT 111
+#define ID_DIFFICULTY_SINGLE 112
 #define ID_SAVE 120
 #define ID_CANCEL 121
 #define ID_BROWSE1 201
@@ -30,7 +31,7 @@
 #define ID_BROWSE3 203
 static Config cfg;
 static HFONT font;
-static HWND fields[ID_ARTIST - 100 + 1];
+static HWND fields[ID_DIFFICULTY_SINGLE - 100 + 1];
 static HINSTANCE instance;
 static HWND win;
 static int saved_this_run=0;
@@ -73,6 +74,7 @@ static void save(){
     cfg.estimate_song_start=SendMessageW(fields[ID_ESTIMATE-100],BM_GETCHECK,0,0)==BST_CHECKED;
     cfg.auto_generate=SendMessageW(fields[ID_AUTOGEN-100],BM_GETCHECK,0,0)==BST_CHECKED;
     cfg.include_artist=SendMessageW(fields[ID_ARTIST-100],BM_GETCHECK,0,0)==BST_CHECKED;
+    cfg.difficulty_single=SendMessageW(fields[ID_DIFFICULTY_SINGLE-100],BM_GETCHECK,0,0)==BST_CHECKED;
     if(!config_validate(&cfg,err,sizeof(err))||!config_save(&cfg,err,sizeof(err))){
         wchar_t w[1024];app_utf8_to_wide(err,w,1024);
         MessageBoxW(win,w,L"保存できません",MB_ICONERROR|MB_OK);return;
@@ -109,7 +111,8 @@ static void make_ui(){
     fields[ID_ESTIMATE-100]=element(L"BUTTON",L"曲開始時刻を結果保存時刻と譜面長から推定",BS_AUTOCHECKBOX|WS_TABSTOP,22,458,490,24,ID_ESTIMATE);
     fields[ID_AUTOGEN-100]=element(L"BUTTON",L"配信終了時に自動生成",BS_AUTOCHECKBOX|WS_TABSTOP,22,491,320,24,ID_AUTOGEN);
     fields[ID_ARTIST-100]=element(L"BUTTON",L"曲名にアーティスト名を含める",BS_AUTOCHECKBOX|WS_TABSTOP,365,491,355,24,ID_ARTIST);
-    element(L"BUTTON",L"文字置換ルール・難易度表の設定…",BS_PUSHBUTTON|WS_TABSTOP,22,541,355,38,ID_FORMAT);
+    fields[ID_DIFFICULTY_SINGLE-100]=element(L"BUTTON",L"出力する難易度表を一つに絞る",BS_AUTOCHECKBOX|WS_TABSTOP,22,522,500,24,ID_DIFFICULTY_SINGLE);
+    element(L"BUTTON",L"文字置換ルール・難易度表の設定…",BS_PUSHBUTTON|WS_TABSTOP,22,552,355,38,ID_FORMAT);
     element(L"BUTTON",L"保存",BS_DEFPUSHBUTTON|WS_TABSTOP,576,625,110,34,ID_SAVE);
     element(L"BUTTON",L"キャンセル",BS_PUSHBUTTON|WS_TABSTOP,699,625,110,34,ID_CANCEL);
     edit_set(ID_SONG,cfg.song_db);edit_set(ID_SCORE,cfg.score_db);
@@ -120,6 +123,7 @@ static void make_ui(){
     SendMessageW(fields[ID_ESTIMATE-100],BM_SETCHECK,cfg.estimate_song_start?BST_CHECKED:BST_UNCHECKED,0);
     SendMessageW(fields[ID_AUTOGEN-100],BM_SETCHECK,cfg.auto_generate?BST_CHECKED:BST_UNCHECKED,0);
     SendMessageW(fields[ID_ARTIST-100],BM_SETCHECK,cfg.include_artist?BST_CHECKED:BST_UNCHECKED,0);
+    SendMessageW(fields[ID_DIFFICULTY_SINGLE-100],BM_SETCHECK,cfg.difficulty_single?BST_CHECKED:BST_UNCHECKED,0);
 }
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     (void)lp;

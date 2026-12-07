@@ -23,9 +23,10 @@ int format_open(OutputFormat *fmt, const Config *cfg, char *err, size_t cap) {
     char path[BST_PATH], *json = NULL;
     app_path(path, sizeof(path), "output-format.json");
     if (sqlite3_open(":memory:", &fmt->db) != SQLITE_OK) goto failed;
+    fmt->single_table = cfg->difficulty_single;
     if (sqlite3_exec(fmt->db,
         "CREATE TABLE rules(ch TEXT PRIMARY KEY CHECK(length(ch)=1),replacement TEXT NOT NULL);"
-        "CREATE TABLE levels(hash TEXT COLLATE NOCASE,label TEXT,PRIMARY KEY(hash,label));",
+        "CREATE TABLE levels(priority INTEGER,enabled INTEGER,hash TEXT COLLATE NOCASE,label TEXT);",
         NULL, NULL, NULL) != SQLITE_OK) goto failed;
 
     if (app_file_exists(path)) {
@@ -34,8 +35,11 @@ int format_open(OutputFormat *fmt, const Config *cfg, char *err, size_t cap) {
             "INSERT INTO rules SELECT value->>'$.target',value->>'$.replacement' "
             "FROM json_each(?1,'$.rules')", json)) goto failed;
         if (!import_values(fmt->db,
-            "INSERT OR IGNORE INTO levels SELECT h.key,l.value FROM json_each(?1,'$.labels') h,"
-            "json_each(h.value) l WHERE json_extract(?1,'$.difficulty')=1", json)) goto failed;
+            "INSERT INTO levels SELECT CAST(t.key AS INTEGER),json_extract(t.value,'$.enabled'),h.key,l.value "
+            "FROM json_each(?1,'$.tables') t,json_each(t.value,'$.labels') h,json_each(h.value) l", json)) goto failed;
+        if (!import_values(fmt->db,
+            "INSERT INTO levels SELECT 2147483647,1,h.key,l.value FROM json_each(?1,'$.labels') h,"
+            "json_each(h.value) l WHERE NOT EXISTS(SELECT 1 FROM json_each(?1,'$.tables'))", json)) goto failed;
     } else if (*cfg->replace_target) {
         char *sql = sqlite3_mprintf("INSERT INTO rules VALUES(%Q,%Q)", cfg->replace_target, cfg->replace_text);
         int ok = sql && sqlite3_exec(fmt->db, sql, NULL, NULL, NULL) == SQLITE_OK;
@@ -46,9 +50,10 @@ int format_open(OutputFormat *fmt, const Config *cfg, char *err, size_t cap) {
     json = NULL;
     if (sqlite3_prepare_v2(fmt->db, "SELECT replacement FROM rules WHERE ch=?", -1,
                            &fmt->rule, NULL) != SQLITE_OK) goto failed;
-    if (sqlite3_prepare_v2(fmt->db,
-        "SELECT DISTINCT label FROM levels WHERE hash IN (?,?) ORDER BY label",
-        -1, &fmt->levels, NULL) != SQLITE_OK) goto failed;
+    const char *level_query = fmt->single_table
+        ? "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority LIMIT 1"
+        : "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority";
+    if (sqlite3_prepare_v2(fmt->db, level_query, -1, &fmt->levels, NULL) != SQLITE_OK) goto failed;
     return 1;
 failed:
     snprintf(err, cap, "出力設定の読み込みに失敗: %s", fmt->db ? sqlite3_errmsg(fmt->db) : path);

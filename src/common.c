@@ -181,7 +181,7 @@ int app_parse_offset(const char *text,double *seconds){
     *seconds=sign*x;return 1;
 }
 
-void config_defaults(Config *c){memset(c,0,sizeof(*c));snprintf(c->obs_host,sizeof(c->obs_host),"localhost");c->obs_port=4455;c->auto_generate=1;c->estimate_song_start=1;}
+void config_defaults(Config *c){memset(c,0,sizeof(*c));snprintf(c->obs_host,sizeof(c->obs_host),"localhost");c->obs_port=4455;c->auto_generate=1;c->estimate_song_start=1;c->difficulty_single=1;}
 
 #ifdef _WIN32
 #include <wincrypt.h>
@@ -217,6 +217,7 @@ int config_load(Config*c,char*err,size_t ec){
     if(json_get(j,"estimate_song_start",value,sizeof(value)))c->estimate_song_start=!strcmp(value,"true");
     if(json_get(j,"auto_generate",value,sizeof(value)))c->auto_generate=!strcmp(value,"true");
     if(json_get(j,"include_artist",value,sizeof(value)))c->include_artist=!strcmp(value,"true");
+    if(json_get(j,"difficulty_single",value,sizeof(value)))c->difficulty_single=!strcmp(value,"true");
     if(json_get(j,"offset_seconds",value,sizeof(value)))c->offset_seconds=strtod(value,NULL);
     if (json_get(j, "replace_target", value, sizeof(value))) {
         size_t len = strlen(value);
@@ -313,10 +314,10 @@ int config_save(const Config*c,char*err,size_t ec){
         "\"password\": \"%s\"},\n"
 #endif
         "  \"estimate_song_start\": %s,\n  \"auto_generate\": %s,\n"
-        "  \"include_artist\": %s,\n  \"offset_seconds\": %.3f,\n"
+        "  \"include_artist\": %s,\n  \"difficulty_single\": %s,\n  \"offset_seconds\": %.3f,\n"
         "  \"replace_target\": \"%s\",\n  \"replace_text\": \"%s\"\n}\n",
         a,b,d,h,c->obs_port,p,c->estimate_song_start?"true":"false",c->auto_generate?"true":"false",
-        c->include_artist?"true":"false",c->offset_seconds,target,replacement);
+        c->include_artist?"true":"false",c->difficulty_single?"true":"false",c->offset_seconds,target,replacement);
     if(n<=0||(size_t)n>=sizeof(body)){snprintf(err,ec,"設定の長さが上限を超えています");return 0;}
     char path[BST_PATH];app_path(path,sizeof(path),"config.json");
     if(!app_write_file(path,body,(size_t)n)){snprintf(err,ec,"config.json を保存できませんでした");return 0;}

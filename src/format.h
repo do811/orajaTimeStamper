@@ -7,6 +7,7 @@ typedef struct {
     sqlite3 *db;
     sqlite3_stmt *rule;
     sqlite3_stmt *levels;
+    int single_table;
 } OutputFormat;
 
 int format_open(OutputFormat *fmt, const Config *cfg, char *err, size_t cap);

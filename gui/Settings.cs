@@ -12,11 +12,18 @@ internal sealed class Rule {
 }
 internal sealed class OutputSettings {
     public List<Rule> rules { get; set; }
-    public bool difficulty { get; set; }
     public string folder { get; set; }
+    public Dictionary<string,List<string>> labels { get; set; }
+    public List<PriorityTable> tables { get; set; }
+}
+internal sealed class PriorityTable {
+    public string name { get; set; }
+    public bool enabled { get; set; }
     public Dictionary<string,List<string>> labels { get; set; }
 }
 internal sealed class CachedTable {
+    public string name { get; set; }
+    public string tag { get; set; }
     public TableFolder[] folder { get; set; }
 }
 internal sealed class TableFolder {
@@ -30,14 +37,31 @@ internal sealed class TableChart {
 
 internal sealed class SettingsWindow : Form {
     readonly DataGridView rules = new DataGridView();
-    readonly CheckBox difficulty = new CheckBox();
+    readonly DataGridView tables = new DataGridView();
+    readonly CheckBox selectAll = new CheckBox();
     readonly TextBox folder = new TextBox();
     readonly string path = App.FilePath("output-format.json");
 
     public SettingsWindow() {
         Text = "orajaTimeStamper  出力設定";
-        Width = 620; Height = 440;
+        Width = 760; Height = 640;
         var panel = App.Panel(this);
+        App.Label(panel,"難易度表の優先順位（上ほど優先。複数表にある譜面は最上位の有効な表を出力）");
+        tables.Width = 700; tables.Height = 190;
+        tables.AllowUserToAddRows = false; tables.AllowDrop = true;
+        tables.RowHeadersVisible = false; tables.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        tables.Columns.Add(new DataGridViewCheckBoxColumn { Name="enabled", HeaderText="出力", Width=65 });
+        tables.Columns.Add("name","難易度表");
+        tables.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        tables.MouseDown += TableMouseDown; tables.MouseMove += TableMouseMove;
+        tables.DragOver += delegate(object sender, DragEventArgs e) { e.Effect = DragDropEffects.Move; };
+        tables.DragDrop += TableDragDrop;
+        panel.Controls.Add(tables);
+        var tableButtons = App.Row(panel);
+        selectAll.Text = "すべてにチェックする"; selectAll.AutoSize = true; selectAll.Checked = true;
+        selectAll.CheckedChanged += delegate { foreach (DataGridViewRow row in tables.Rows) row.Cells[0].Value = selectAll.Checked; };
+        tableButtons.Controls.Add(selectAll);
+        App.Button(tableButtons,"難易度表を再読み込み",ReloadTables);
         rules.Width = 552; rules.Height = 205;
         rules.AllowUserToAddRows = false;
         rules.Columns.Add("target","対象文字（1文字）");
@@ -53,8 +77,6 @@ internal sealed class SettingsWindow : Form {
         App.Button(buttons, "選択行を削除", delegate {
             if (rules.CurrentRow != null) rules.Rows.RemoveAt(rules.CurrentRow.Index);
         });
-        difficulty.Text = "一致する譜面に難易度表の記号・レベルを表示"; difficulty.AutoSize = true;
-        panel.Controls.Add(difficulty);
         App.Label(panel,"beatoraja の table フォルダー（保存時に難易度表を読み込み）");
         var picker = App.Row(panel);
         folder.Width = 435; picker.Controls.Add(folder);
@@ -67,7 +89,8 @@ internal sealed class SettingsWindow : Form {
         App.Button(panel,"出力設定を保存", Save);
         OutputSettings saved = File.Exists(path) ? App.Read<OutputSettings>(path) : null;
         if (saved != null) {
-            difficulty.Checked = saved.difficulty; folder.Text = saved.folder;
+            folder.Text = saved.folder;
+            if (saved.tables != null) foreach (var table in saved.tables) AddTable(table);
             foreach (var r in saved.rules) rules.Rows.Add(r.target,r.replacement);
         } else if (File.Exists(App.FilePath("config.json"))) {
             var cfg = App.Read<Dictionary<string,object>>(App.FilePath("config.json"));
@@ -80,10 +103,25 @@ internal sealed class SettingsWindow : Form {
             }
         }
         if (rules.Rows.Count == 0) rules.Rows.Add();
+        if (tables.Rows.Count == 0 && Directory.Exists(folder.Text)) ReloadTables();
     }
 
-    internal static Dictionary<string,List<string>> IndexTables(string dir) {
-        var index = new Dictionary<string,List<string>>(StringComparer.OrdinalIgnoreCase);
+    void AddTable(PriorityTable table) {
+        int row = tables.Rows.Add(table.enabled,table.name);
+        tables.Rows[row].Tag = table;
+    }
+
+    void ReloadTables() {
+        try {
+            if (!Directory.Exists(folder.Text)) throw new DirectoryNotFoundException("table フォルダーを選択してください。");
+            tables.Rows.Clear();
+            foreach (var table in ReadTables(folder.Text)) AddTable(table);
+            selectAll.Checked = tables.Rows.Cast<DataGridViewRow>().All(r => Convert.ToBoolean(r.Cells[0].Value));
+        } catch(Exception ex) { MessageBox.Show(this,ex.Message,"難易度表の読み込み"); }
+    }
+
+    static List<PriorityTable> ReadTables(string dir) {
+        var result = new List<PriorityTable>();
         var files = Directory.GetFiles(dir).Where(p => new[]{".bmt",".json"}.Contains(
             Path.GetExtension(p),StringComparer.OrdinalIgnoreCase)).OrderBy(p => p,StringComparer.Ordinal);
         foreach (string file in files) {
@@ -94,6 +132,12 @@ internal sealed class SettingsWindow : Form {
                 using (var reader = new StreamReader(data)) {
                     var table = App.Json.Deserialize<CachedTable>(reader.ReadToEnd());
                     if (table == null || table.folder == null) continue;
+                    var entry = new PriorityTable {
+                        name = String.IsNullOrWhiteSpace(table.name) ?
+                            (String.IsNullOrWhiteSpace(table.tag) ? Path.GetFileNameWithoutExtension(file) : table.tag) : table.name,
+                        enabled = true,
+                        labels = new Dictionary<string,List<string>>(StringComparer.OrdinalIgnoreCase)
+                    };
                     foreach (var f in table.folder) {
                         if (String.IsNullOrWhiteSpace(f.name) || f.songs == null) continue;
                         string label = f.name.Replace('\r',' ').Replace('\n',' ').Trim();
@@ -102,16 +146,40 @@ internal sealed class SettingsWindow : Form {
                                 if (hash == null || !Regex.IsMatch(hash,@"\A(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64})\z")) continue;
                                 string key = hash.ToLowerInvariant();
                                 List<string> list;
-                                if (!index.TryGetValue(key,out list)) index[key] = list = new List<string>();
+                                if (!entry.labels.TryGetValue(key,out list)) entry.labels[key] = list = new List<string>();
                                 if (!list.Contains(label)) list.Add(label);
                             }
                         }
                     }
+                    if (entry.labels.Count > 0) result.Add(entry);
                 }
             } catch(Exception ex) { throw new InvalidDataException(Path.GetFileName(file)+" の読み込みに失敗しました。 "+ex.Message,ex); }
         }
-        if (index.Count == 0) throw new InvalidDataException("譜面ハッシュを含む beatoraja 難易度表がありません。table フォルダーを選んでください。");
-        return index;
+        return result;
+    }
+
+    int dragRow = -1;
+    void TableMouseDown(object sender, MouseEventArgs e) {
+        var hit = tables.HitTest(e.X,e.Y);
+        dragRow = hit.RowIndex >= 0 && hit.ColumnIndex != 0 ? hit.RowIndex : -1;
+    }
+    void TableMouseMove(object sender, MouseEventArgs e) {
+        if (dragRow >= 0 && e.Button == MouseButtons.Left)
+            tables.DoDragDrop(tables.Rows[dragRow],DragDropEffects.Move);
+    }
+    void TableDragDrop(object sender, DragEventArgs e) {
+        var source = e.Data.GetData(typeof(DataGridViewRow)) as DataGridViewRow;
+        var point = tables.PointToClient(new System.Drawing.Point(e.X,e.Y));
+        int target = tables.HitTest(point.X,point.Y).RowIndex;
+        if (source == null || target < 0 || source.Index == target) return;
+        var table = (PriorityTable)source.Tag;
+        bool enabled = Convert.ToBoolean(source.Cells[0].Value);
+        tables.Rows.Remove(source);
+        tables.Rows.Insert(target,enabled,table.name);
+        int row = target;
+        tables.Rows[row].Tag = table;
+        tables.ClearSelection(); tables.Rows[row].Selected = true;
+        dragRow = -1;
     }
 
     void Save() {
@@ -128,8 +196,15 @@ internal sealed class SettingsWindow : Form {
                 if (!seen.Add(ch)) throw new ArgumentException("対象文字が重複しています: "+ch);
                 entries.Add(new Rule{target=ch,replacement=dst});
             }
-            var options = new OutputSettings {rules=entries, difficulty=difficulty.Checked, folder=folder.Text.Trim()};
-            options.labels = options.difficulty ? IndexTables(options.folder) : new Dictionary<string,List<string>>();
+            var options = new OutputSettings {
+                rules=entries, folder=folder.Text.Trim(),
+                labels=new Dictionary<string,List<string>>(),
+                tables=tables.Rows.Cast<DataGridViewRow>().Select(r => {
+                    var table = (PriorityTable)r.Tag;
+                    table.enabled = Convert.ToBoolean(r.Cells[0].Value);
+                    return table;
+                }).ToList()
+            };
             App.Store(path, options);
             DialogResult = DialogResult.OK; Close();
         } catch(Exception ex) { MessageBox.Show(this,ex.Message,"出力設定"); }
