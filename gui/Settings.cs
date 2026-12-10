@@ -42,12 +42,20 @@ internal sealed class SettingsWindow : Form {
     readonly CheckBox selectAll = new CheckBox();
     readonly TextBox folder = new TextBox();
     readonly string path = App.FilePath("output-format.json");
+    readonly FlowLayoutPanel panel;
+    readonly Timer dragScrollTimer = new Timer();
     bool updatingSelectAll;
+    int dragRow = -1;
+    int dragScrollDirection;
 
     public SettingsWindow() {
         Text = "orajaTimeStamper  出力設定";
-        Width = 760; Height = 640;
-        var panel = App.Panel(this);
+        Width = 760; Height = 640; MinimumSize = new System.Drawing.Size(760,640);
+        panel = App.Panel(this);
+        panel.SizeChanged += delegate { ResizeTables(); };
+        dragScrollTimer.Interval = 75;
+        dragScrollTimer.Tick += delegate { ScrollDuringDrag(); };
+        FormClosed += delegate { dragScrollTimer.Dispose(); };
         App.Label(panel,"難易度表の優先順位（上ほど優先。複数表にある譜面は最上位の有効な表を出力）");
         tables.Width = 700; tables.Height = 190;
         tables.AllowUserToAddRows = false; tables.AllowDrop = true;
@@ -56,7 +64,8 @@ internal sealed class SettingsWindow : Form {
         tables.Columns.Add("name","難易度表");
         tables.Columns[1].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
         tables.MouseDown += TableMouseDown; tables.MouseMove += TableMouseMove;
-        tables.DragOver += delegate(object sender, DragEventArgs e) { e.Effect = DragDropEffects.Move; };
+        tables.DragOver += TableDragOver;
+        tables.DragLeave += delegate { dragScrollDirection = 0; dragScrollTimer.Stop(); };
         tables.DragDrop += TableDragDrop;
         panel.Controls.Add(tables);
         var tableButtons = App.Row(panel);
@@ -100,6 +109,7 @@ internal sealed class SettingsWindow : Form {
             }
         });
         App.Button(panel,"出力設定を保存", Save);
+        ResizeTables();
         OutputSettings saved = File.Exists(path) ? App.Read<OutputSettings>(path) : null;
         if (saved != null) {
             folder.Text = saved.folder;
@@ -205,7 +215,6 @@ internal sealed class SettingsWindow : Form {
         return result;
     }
 
-    int dragRow = -1;
     void TableMouseDown(object sender, MouseEventArgs e) {
         var hit = tables.HitTest(e.X,e.Y);
         dragRow = hit.RowIndex >= 0 && hit.ColumnIndex != 0 ? hit.RowIndex : -1;
@@ -214,19 +223,59 @@ internal sealed class SettingsWindow : Form {
         if (dragRow >= 0 && e.Button == MouseButtons.Left)
             tables.DoDragDrop(tables.Rows[dragRow],DragDropEffects.Move);
     }
+
+    void TableDragOver(object sender, DragEventArgs e) {
+        e.Effect = DragDropEffects.Move;
+        var point = tables.PointToClient(new System.Drawing.Point(e.X,e.Y));
+        if (point.Y <= tables.ColumnHeadersHeight + 28) dragScrollDirection = -1;
+        else if (point.Y >= tables.ClientSize.Height - 28) dragScrollDirection = 1;
+        else dragScrollDirection = 0;
+        if (dragScrollDirection == 0) dragScrollTimer.Stop();
+        else if (!dragScrollTimer.Enabled) dragScrollTimer.Start();
+    }
+
+    void ScrollDuringDrag() {
+        if (tables.Rows.Count == 0) return;
+        int first = tables.FirstDisplayedScrollingRowIndex;
+        if (first < 0) first = 0;
+        int visible = Math.Max(1,tables.DisplayedRowCount(false));
+        int lastFirst = Math.Max(0,tables.Rows.Count-visible);
+        int next = Math.Max(0,Math.Min(lastFirst,first+dragScrollDirection));
+        if (next == first) return;
+        try { tables.FirstDisplayedScrollingRowIndex = next; }
+        catch (InvalidOperationException) { }
+    }
+
     void TableDragDrop(object sender, DragEventArgs e) {
         var source = e.Data.GetData(typeof(DataGridViewRow)) as DataGridViewRow;
         var point = tables.PointToClient(new System.Drawing.Point(e.X,e.Y));
-        int target = tables.HitTest(point.X,point.Y).RowIndex;
-        if (source == null || target < 0 || source.Index == target) return;
+        var hit = tables.HitTest(point.X,point.Y);
+        int target = hit.RowIndex;
+        dragScrollDirection = 0; dragScrollTimer.Stop();
+        if (source == null || target < 0) return;
         var table = (PriorityTable)source.Tag;
         bool enabled = Convert.ToBoolean(source.Cells[0].Value);
+        int insertion = target;
+        var targetBounds = tables.GetRowDisplayRectangle(target,false);
+        if (point.Y >= targetBounds.Top + targetBounds.Height/2) insertion++;
+        if (source.Index < insertion) insertion--;
+        if (source.Index == insertion) { dragRow = -1; return; }
         tables.Rows.Remove(source);
-        tables.Rows.Insert(target,enabled,table.name);
-        int row = target;
+        insertion = Math.Max(0,Math.Min(insertion,tables.Rows.Count));
+        tables.Rows.Insert(insertion,enabled,table.name);
+        int row = insertion;
         tables.Rows[row].Tag = table;
         tables.ClearSelection(); tables.Rows[row].Selected = true;
         dragRow = -1;
+    }
+
+    void ResizeTables() {
+        int availableWidth = Math.Max(640,panel.ClientSize.Width-panel.Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-6);
+        tables.Width = availableWidth;
+        rules.Width = availableWidth;
+        folder.Width = Math.Max(260,availableWidth-115);
+        int extraHeight = Math.Max(0,panel.ClientSize.Height-600);
+        tables.Height = 190+extraHeight;
     }
 
     void Save() {

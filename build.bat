@@ -52,11 +52,15 @@ echo [3/4] Building config.exe ...
 if errorlevel 1 goto :config_failed
 
 echo [4/4] Building regenerate.exe ...
-set "CSC=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+set "CSC_DIR=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319"
+set "CSC=%CSC_DIR%\csc.exe"
 if not exist "%CSC%" (
     echo ERROR: Install .NET Framework 4.8 with the C# compiler.
     exit /b 1
 )
+rem Ignore unrelated system LIB entries (for example stale MySQL paths).
+rem csc needs the .NET Framework directory to resolve its framework references.
+set "LIB=%CSC_DIR%"
 "%CSC%" /nologo /target:winexe /codepage:65001 /out:regenerate.exe /reference:System.Windows.Forms.dll,System.Drawing.dll,System.Web.dll,System.Web.Extensions.dll gui\Settings.cs gui\Regenerate.cs
 if errorlevel 1 exit /b 1
 
@@ -90,3 +94,5 @@ exit /b 1
 :config_failed
 echo ERROR: config.exe build failed.
 exit /b 1
+rem Keep csc away from unrelated LIB paths inherited from the shell.
+set "LIB=%SystemRoot%\Microsoft.NET\Framework\v4.0.30319"

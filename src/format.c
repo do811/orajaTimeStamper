@@ -51,8 +51,8 @@ int format_open(OutputFormat *fmt, const Config *cfg, char *err, size_t cap) {
     if (sqlite3_prepare_v2(fmt->db, "SELECT replacement FROM rules WHERE ch=?", -1,
                            &fmt->rule, NULL) != SQLITE_OK) goto failed;
     const char *level_query = fmt->single_table
-        ? "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority LIMIT 1"
-        : "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority";
+        ? "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority ASC,rowid ASC LIMIT 1"
+        : "SELECT label FROM levels WHERE enabled=1 AND hash IN (?,?) ORDER BY priority ASC,rowid ASC";
     if (sqlite3_prepare_v2(fmt->db, level_query, -1, &fmt->levels, NULL) != SQLITE_OK) goto failed;
     return 1;
 failed:
